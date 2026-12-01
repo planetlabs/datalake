@@ -187,3 +187,11 @@ def event_test_driver(request, s3_file_from_metadata):
         return spec.get('expected_reports')
 
     return driver
+
+
+@pytest.fixture
+def postgres_storage(postgres_dsn):
+    from datalake_ingester import PostgresStorage
+    storage = PostgresStorage(postgres_dsn)
+    storage.create_schema()
+    return storage

@@ -7,6 +7,7 @@ import json
 from datalake_ingester import DynamoDBStorage, Ingester, \
     SQSQueue, SNSReporter
 from datalake.common.errors import InsufficientConfiguration
+from datalake_ingester.ingester import storages_from_config
 
 
 @pytest.fixture
@@ -26,7 +27,7 @@ def random_s3_file_maker(s3_file_from_metadata, random_metadata):
 
 def test_ingest_random(storage, dynamodb_records_table, random_s3_file_maker):
     url, metadata = random_s3_file_maker()
-    ingester = Ingester(storage)
+    ingester = Ingester([storage])
     ingester.ingest(url)
     records = [dict(r) for r in dynamodb_records_table.scan()['Items']]
     assert len(records) >= 1
@@ -36,7 +37,7 @@ def test_ingest_random(storage, dynamodb_records_table, random_s3_file_maker):
 def test_ingest_random_latest(storage, dynamodb_latest_table, random_s3_file_maker):
     storage.latest_table_name = 'latest'
     url, metadata = random_s3_file_maker()
-    ingester = Ingester(storage)
+    ingester = Ingester([storage])
     ingester.ingest(url)
     records = [dict(r) for r in dynamodb_latest_table.scan()['Items']]
     def convert_records(records):
@@ -53,7 +54,7 @@ def test_ingest_no_end(storage, dynamodb_records_table, s3_file_from_metadata,
     del(random_metadata['end'])
     url = 's3://foo/' + random_metadata['id']
     s3_file_from_metadata(url, random_metadata)
-    ingester = Ingester(storage)
+    ingester = Ingester([storage])
     ingester.ingest(url)
     records = [dict(r) for r in dynamodb_records_table.scan()['Items']]
     assert len(records) >= 1
@@ -65,7 +66,7 @@ def test_ingest_no_end(storage, dynamodb_records_table, s3_file_from_metadata,
 
 
 def test_listen_no_queue(storage):
-    ingester = Ingester(storage)
+    ingester = Ingester([storage])
     with pytest.raises(InsufficientConfiguration):
         ingester.listen(timeout=1)
 
@@ -132,7 +133,7 @@ def report_listener(bare_sqs_queue_maker, sns_connection, sns_topic_arn):
 @pytest.fixture
 def ingester(storage, sqs_queue, sns_topic_arn):
     reporter = SNSReporter(sns_topic_arn)
-    return Ingester(storage, queue=sqs_queue, reporter=reporter)
+    return Ingester([storage], queue=sqs_queue, reporter=reporter)
 
 
 @pytest.fixture
@@ -177,3 +178,49 @@ def test_listener_reports(event_test_driver, ingester, report_listener,
     expected_reports = event_test_driver(tester)
     report_listener.drain()
     report_comparator(report_listener.messages, expected_reports)
+
+
+class _RecordingStorage(object):
+
+    def __init__(self, fail=False):
+        self.stored = []
+        self.fail = fail
+
+    def store(self, record):
+        if self.fail:
+            raise RuntimeError('storage write failed')
+        self.stored.append(record)
+
+    def update(self, record):
+        self.store(record)
+
+
+def test_ingest_writes_every_storage(storage, dynamodb_records_table,
+                                     random_s3_file_maker):
+    url, metadata = random_s3_file_maker()
+    other = _RecordingStorage()
+    Ingester([storage, other]).ingest(url)
+    records = dynamodb_records_table.scan()['Items']
+    assert len(other.stored) == len(records) >= 1
+
+
+def test_ingest_raises_on_failed_storage(random_s3_file_maker):
+    url, metadata = random_s3_file_maker()
+    first = _RecordingStorage()
+    with pytest.raises(RuntimeError):
+        Ingester([first, _RecordingStorage(fail=True)]).ingest(url)
+    assert len(first.stored) == 1
+
+
+def test_storages_from_config_default(monkeypatch, dynamodb_connection):
+    monkeypatch.delenv('DATALAKE_STORAGES', raising=False)
+    monkeypatch.setenv('DATALAKE_DYNAMODB_TABLE', 'records')
+    monkeypatch.setenv('AWS_REGION', 'us-east-1')
+    storages = storages_from_config()
+    assert [type(s) for s in storages] == [DynamoDBStorage]
+
+
+def test_storages_from_config_unknown(monkeypatch):
+    monkeypatch.setenv('DATALAKE_STORAGES', 'dynamodb,nope')
+    with pytest.raises(InsufficientConfiguration):
+        storages_from_config()

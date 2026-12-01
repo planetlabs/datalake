@@ -19,6 +19,10 @@ DYNAMODB_TABLE = 'test'
 DYNAMODB_LATEST_TABLE = 'test_latest'
 DATALAKE_USE_LATEST_TABLE = False
 
+# dynamodb or postgres
+DATALAKE_QUERY_STORAGE = 'dynamodb'
+DATALAKE_POSTGRES_DSN = None
+
 AWS_REGION = 'us-west-2'
 AWS_ACCESS_KEY_ID = None
 AWS_SECRET_ACCESS_KEY = None

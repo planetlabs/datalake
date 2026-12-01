@@ -1,6 +1,7 @@
 import click
 from datalake.common.conf import load_config
 from .ingester import Ingester
+from .postgres_storage import PostgresStorage
 from .log import configure_logging
 
 
@@ -11,6 +12,11 @@ DEFAULT_CONFIG = '/etc/datalake-ingester.env'
 @click.version_option()
 @click.option('-c', '--config',
               help='config file. The format is just a dotenv file')
+@click.option('--storages',
+              help='comma-separated storages that receive every record '
+                   '(default: dynamodb).')
+@click.option('--postgres-dsn',
+              help='postgres connection string for the postgres storage.')
 @click.option('-t', '--dynamodb-table',
               help='dynamodb table in which to store datalake records.')
 @click.option('-r', '--aws-region',
@@ -38,3 +44,7 @@ def listen():
     i = Ingester.from_config()
     i.listen()
 
+
+@cli.command('create-postgres-schema')
+def create_postgres_schema():
+    PostgresStorage.from_config().create_schema()

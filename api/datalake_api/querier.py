@@ -94,7 +94,9 @@ class Cursor(dict):
         self._validate()
 
     def _validate(self):
-        if 'last_evaluated' not in self and 'current_time_bucket' not in self:
+        if 'last_evaluated' not in self and \
+           'current_time_bucket' not in self and \
+           'after' not in self:
             raise InvalidCursor('cursor missing required fields')
 
     @classmethod
@@ -190,6 +192,8 @@ class ArchiveQuerier(object):
         
 
     def query_by_work_id(self, work_id, what, where=None, cursor=None):
+        if cursor and 'last_evaluated' not in cursor:
+            raise InvalidCursor('cursor is not from this datalake backend')
         kwargs = self._prepare_work_id_kwargs(work_id, what)
         if where is not None:
             self._add_range_key_condition(kwargs, where)
@@ -241,6 +245,8 @@ class ArchiveQuerier(object):
         results = []
         buckets = DatalakeRecord.get_time_buckets(start, end)
 
+        if cursor and 'current_time_bucket' not in cursor:
+            raise InvalidCursor('cursor is not from this datalake backend')
         if cursor:
             current_bucket = cursor['current_time_bucket']
             i = buckets.index(current_bucket)

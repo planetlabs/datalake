@@ -57,6 +57,9 @@ setup(name='datalake_ingester',
           'click>=5.1',
       ],
       extras_require={
+          'postgres': [
+              'psycopg[binary]>=3.2,<4',
+          ],
           'test': [
               'pytest==2.7.2',
               'pip==7.1.0',

@@ -2,9 +2,11 @@ from datalake.common import DatalakeRecord, InvalidDatalakeMetadata
 from datalake.common.errors import InsufficientConfiguration, \
     UnsupportedTimeRange, NoSuchDatalakeFile, UnsupportedS3Event
 from .s3_notification import S3Notification
+import os
 import time
 import logging
 from .storage import DynamoDBStorage
+from .postgres_storage import PostgresStorage
 from .queue import SQSQueue
 from .reporter import SNSReporter
 from .errors import InvalidS3Notification, InvalidS3Event
@@ -65,25 +67,46 @@ class IngesterReport(dict):
         }
 
 
+STORAGES = {
+    'dynamodb': DynamoDBStorage,
+    'postgres': PostgresStorage,
+}
+
+
+def storages_from_config():
+    names = os.environ.get('DATALAKE_STORAGES', 'dynamodb')
+    storages = []
+    for name in [n.strip() for n in names.split(',') if n.strip()]:
+        if name not in STORAGES:
+            msg = 'Unknown storage {}. Choose from: {}'
+            raise InsufficientConfiguration(
+                msg.format(name, ', '.join(sorted(STORAGES))))
+        storages.append(STORAGES[name].from_config())
+    if not storages:
+        raise InsufficientConfiguration('Please configure a storage')
+    return storages
+
+
 class Ingester(object):
 
-    def __init__(self, storage, queue=None, reporter=None):
-        self.storage = storage
+    def __init__(self, storages, queue=None, reporter=None):
+        self.storages = storages
         self.queue = queue
         self.reporter = reporter
 
     @classmethod
     def from_config(cls):
-        storage = DynamoDBStorage.from_config()
+        storages = storages_from_config()
         queue = SQSQueue.from_config()
         reporter = SNSReporter.from_config()
-        return cls(storage, queue=queue, reporter=reporter)
+        return cls(storages, queue=queue, reporter=reporter)
 
     def ingest(self, url):
         '''ingest the metadata associated with the given url'''
         records = DatalakeRecord.list_from_url(url)
         for r in records:
-            self.storage.store(r)
+            for s in self.storages:
+                s.store(r)
 
     def handler(self, msg):
         ir = IngesterReport().start()
@@ -116,12 +139,14 @@ class Ingester(object):
     def _add_records(self, datalake_records, ir):
         for r in datalake_records:
             ir.add_record(r)
-            self.storage.store(r)
+            for s in self.storages:
+                s.store(r)
 
     def _update_records(self, datalake_records, ir):
         for r in datalake_records:
             ir.add_record(r)
-            self.storage.update(r)
+            for s in self.storages:
+                s.update(r)
 
     def _report(self, r):
         if self.reporter is None:

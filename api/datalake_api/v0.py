@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 import decimal
 from .querier import ArchiveQuerier, Cursor, InvalidCursor, \
     DEFAULT_LOOKBACK_DAYS
+from .postgres_querier import PostgresQuerier
 from .fetcher import ArchiveFileFetcher
 from datalake.common.errors import NoSuchDatalakeFile
 from datalake.common.metadata import Metadata, InvalidDatalakeMetadata
@@ -91,19 +92,30 @@ def get_archive_querier():
     global _archive_querier
 
     if not _archive_querier:
+        _archive_querier = _make_archive_querier()
+    return _archive_querier
+
+
+def _make_archive_querier():
+    storage = app.config.get('DATALAKE_QUERY_STORAGE')
+    if storage == 'postgres':
+        return PostgresQuerier(app.config['DATALAKE_POSTGRES_DSN'])
+    if storage == 'dynamodb':
         table_name = app.config.get('DYNAMODB_TABLE')
         latest_table_name = app.config.get('DYNAMODB_LATEST_TABLE')
         use_latest_table = app.config.get('DATALAKE_USE_LATEST_TABLE')
-        _archive_querier = ArchiveQuerier(table_name,
-                                             latest_table_name,
-                                             use_latest_table,
-                                             dynamodb=get_dynamodb())
-    return _archive_querier
+        return ArchiveQuerier(table_name,
+                              latest_table_name,
+                              use_latest_table,
+                              dynamodb=get_dynamodb())
+    raise ValueError('Unknown DATALAKE_QUERY_STORAGE: {}'.format(storage))
 
 
 def reset_archive_querier():
     """FOR TESTING PURPOSES ONLY"""
     global _archive_querier
+    if hasattr(_archive_querier, 'close'):
+        _archive_querier.close()
     _archive_querier = None
 
 
@@ -377,19 +389,22 @@ def files_get():
 
     response = {}
     work_id = params.get('work_id')
-    if work_id is not None:
-        results = aq.query_by_work_id(work_id,
-                                      params.get('what'),
-                                      where=params.get('where'),
-                                      cursor=params.get('cursor'))
-    else:
-        # we are guaranteed by the validate routine that this is a start/end
-        # time-based query.
-        results = aq.query_by_time(params['start'],
-                                   params['end'],
-                                   params['what'],
-                                   where=params.get('where'),
-                                   cursor=params.get('cursor'))
+    try:
+        if work_id is not None:
+            results = aq.query_by_work_id(work_id,
+                                          params.get('what'),
+                                          where=params.get('where'),
+                                          cursor=params.get('cursor'))
+        else:
+            # we are guaranteed by the validate routine that this is a
+            # start/end time-based query.
+            results = aq.query_by_time(params['start'],
+                                       params['end'],
+                                       params['what'],
+                                       where=params.get('where'),
+                                       cursor=params.get('cursor'))
+    except InvalidCursor as e:
+        flask.abort(400, 'InvalidCursor', str(e))
 
     for r in results:
         r.update(http_url=_get_canonical_http_url(r))

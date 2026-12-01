@@ -61,6 +61,9 @@ setup(name='datalake_api',
           'blinker>=1.4',
       ],
       extras_require={
+          'postgres': [
+              'psycopg[binary,pool]>=3.2,<4',
+          ],
           'test': [
               'pytest==2.7.2',
               'flake8==2.5.0',
