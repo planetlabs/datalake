@@ -700,3 +700,32 @@ def test_cursor_from_other_backend(both_backends, record_maker):
         dynamo.query_by_time(*args, cursor=pg_cursor)
     with pytest.raises(InvalidCursor):
         dynamo.query_by_work_id('x', 'foo', cursor=pg_cursor)
+
+
+def test_etl_load_matches_dynamodb(request, dynamodb, postgres_dsn,
+                                   record_maker):
+    '''records copied by the ETL answer queries as DynamoDB does'''
+    from conftest import _create_table, _populate_table, \
+        attribute_definitions, key_schema, global_secondary
+    from datalake_ingester import PostgresStorage, dynamodb_to_postgres
+    day = DatalakeRecord.TIME_BUCKET_SIZE_IN_MS
+    records = []
+    for i in range(150):
+        start = YEAR_2010 + (i % 5) * day + i * 1000
+        records += record_maker(start=start, end=start + (i % 3) * day,
+                                what='foo', where='w{}'.format(i % 4),
+                                work_id='job{}'.format(i % 2))
+    table = _create_table(dynamodb, 'test', attribute_definitions,
+                          key_schema, global_secondary)
+    _populate_table(table, records)
+    PostgresStorage(postgres_dsn).create_schema()
+    dynamodb_to_postgres.load('test', lambda: PostgresStorage(postgres_dsn),
+                              segments=3, connection=dynamodb)
+    pg = PostgresQuerier(postgres_dsn)
+    request.addfinalizer(pg.close)
+    dynamo = ArchiveQuerier('test', dynamodb=dynamodb)
+    window = [YEAR_2010 + day // 2, YEAR_2010 + 4 * day, 'foo']
+    assert _all_ids(pg.query_by_time, window) == \
+        _all_ids(dynamo.query_by_time, window)
+    assert _all_ids(pg.query_by_work_id, ['job0', 'foo']) == \
+        _all_ids(dynamo.query_by_work_id, ['job0', 'foo'])

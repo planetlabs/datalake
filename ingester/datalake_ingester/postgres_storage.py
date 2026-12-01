@@ -100,9 +100,24 @@ class PostgresStorage(object):
         self._connection.execute(SCHEMA)
 
     def store(self, record):
+        self._connection.execute(_UPSERT, self._params(record))
+
+    def store_many(self, records):
+        # Sorted ids give concurrent batches one lock order, so they cannot
+        # deadlock on a file that both of them hold.
+        params = sorted((self._params(r) for r in records),
+                        key=lambda p: p['id'])
+        with self._connection.transaction():
+            with self._connection.cursor() as cur:
+                cur.executemany(_UPSERT, params)
+
+    def update(self, record):
+        self.store(record)
+
+    def _params(self, record):
         from psycopg.types.json import Jsonb
         m = record['metadata']
-        params = {
+        return {
             'id': m['id'],
             'what': m['what'],
             'where': m['where'],
@@ -114,7 +129,3 @@ class PostgresStorage(object):
             'size': _int_or_none(record.get('size')),
             'metadata': Jsonb(dict(m), dumps=json.dumps),
         }
-        self._connection.execute(_UPSERT, params)
-
-    def update(self, record):
-        self.store(record)
