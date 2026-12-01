@@ -263,8 +263,7 @@ def record_maker(s3_file_from_metadata):
     def maker(**kwargs):
         m = generate_random_metadata()
         m.update(**kwargs)
-        key = '/'.join([str(v) for v in kwargs.values()])
-        url = 's3://datalake-test/' + key
+        url = 's3://datalake-test/' + m['id'] + '/data'
         s3_file_from_metadata(url, m)
         records = DatalakeRecord.list_from_metadata(url, m)
 

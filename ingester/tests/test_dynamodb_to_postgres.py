@@ -6,6 +6,7 @@ from datalake.common import DatalakeRecord
 from datalake.tests import generate_random_metadata
 from datalake_ingester import PostgresStorage
 from datalake_ingester import dynamodb_to_postgres
+from datalake_ingester.postgres_storage import ms_to_datetime
 from datalake_ingester.cli import cli
 
 
@@ -28,7 +29,8 @@ def put_file(dynamodb_records_table):
         buckets = DatalakeRecord.get_time_buckets_from_metadata(m)
         for b in buckets:
             dynamodb_records_table.put_item(
-                Item=DatalakeRecord('s3://bucket/' + m['id'], m, b, _T0, 5))
+                Item=DatalakeRecord('s3://bucket/{}/data'.format(m['id']),
+                                    m, b, _T0, 5))
         return m['id']
 
     return put
@@ -58,9 +60,10 @@ def test_load_row_matches_record(put_file, run_load, postgres_dsn):
     run_load()
     with psycopg.connect(postgres_dsn) as conn:
         row = conn.execute(
-            'SELECT url, create_time, size, start, "end", work_id '
+            'SELECT create_time, size, start, "end", work_id '
             'FROM datalake_records WHERE id = %s', [file_id]).fetchone()
-    assert row == ('s3://bucket/' + file_id, _T0, 5, _T0, _T0 + 10, 'job-1')
+    assert row == (ms_to_datetime(_T0), 5, ms_to_datetime(_T0),
+                   ms_to_datetime(_T0 + 10), 'job-1')
 
 
 def test_filter_what_and_where(put_file, run_load, postgres_dsn):

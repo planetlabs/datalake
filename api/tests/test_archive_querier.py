@@ -164,7 +164,7 @@ def querier(request, querier_config, postgres_storage):
         if querier_type == 'http':
             return HttpQuerier()
         if backend == 'postgres':
-            q = PostgresQuerier(postgres_storage.dsn)
+            q = PostgresQuerier(postgres_storage.dsn, 's3://datalake-test')
             request.addfinalizer(q.close)
             return q
         return ArchiveQuerier('test',
@@ -448,7 +448,7 @@ def test_null_end(table_maker, querier, record_maker):
 def test_no_end(table_maker, querier, s3_file_from_metadata):
     m = generate_random_metadata()
     del(m['end'])
-    url = 's3://datalake-test/' + m['id']
+    url = 's3://datalake-test/' + m['id'] + '/data'
     s3_file_from_metadata(url, m)
     records = DatalakeRecord.list_from_metadata(url, m)
     for record in records:
@@ -464,7 +464,7 @@ def test_no_end(table_maker, querier, s3_file_from_metadata):
 def test_no_end_exclusion(table_maker, querier, s3_file_from_metadata):
     m = generate_random_metadata()
     del(m['end'])
-    url = 's3://datalake-test/' + m['id']
+    url = 's3://datalake-test/' + m['id'] + '/data'
     s3_file_from_metadata(url, m)
     records = DatalakeRecord.list_from_metadata(url, m)
     for record in records:
@@ -648,7 +648,7 @@ def both_backends(request, dynamodb, postgres_dsn):
     from datalake_ingester import PostgresStorage
     storage = PostgresStorage(postgres_dsn)
     storage.create_schema()
-    pg = PostgresQuerier(postgres_dsn)
+    pg = PostgresQuerier(postgres_dsn, 's3://datalake-test')
     request.addfinalizer(pg.close)
     dynamo = ArchiveQuerier('test', dynamodb=dynamodb)
 
@@ -662,7 +662,14 @@ def both_backends(request, dynamodb, postgres_dsn):
     return load, dynamo, pg
 
 
-def test_postgres_order_matches_dynamodb(both_backends, record_maker):
+def _start_id(query_function, query_args):
+    pages = get_all_pages(query_function, query_args)
+    return [(r['metadata']['start'], r['metadata']['id'])
+            for page in pages for r in page]
+
+
+def test_postgres_matches_dynamodb(both_backends, record_maker):
+    '''same files as dynamodb, once each, sorted by start and id'''
     load, dynamo, pg = both_backends
     day = DatalakeRecord.TIME_BUCKET_SIZE_IN_MS
     records = []
@@ -675,13 +682,13 @@ def test_postgres_order_matches_dynamodb(both_backends, record_maker):
     load(records)
 
     window = [YEAR_2010 + day + day // 3, YEAR_2010 + 5 * day, 'foo']
-    assert _all_ids(pg.query_by_time, window) == \
-        _all_ids(dynamo.query_by_time, window)
-    window_where = window + ['w3']
-    assert _all_ids(pg.query_by_time, window_where) == \
-        _all_ids(dynamo.query_by_time, window_where)
-    assert _all_ids(pg.query_by_work_id, ['job1', 'foo']) == \
-        _all_ids(dynamo.query_by_work_id, ['job1', 'foo'])
+    for query, args in [('query_by_time', window),
+                        ('query_by_time', window + ['w3']),
+                        ('query_by_work_id', ['job1', 'foo'])]:
+        pg_results = _start_id(getattr(pg, query), args)
+        assert pg_results == sorted(set(pg_results))
+        assert {i for _, i in pg_results} == \
+            set(_all_ids(getattr(dynamo, query), args))
 
 
 def test_cursor_from_other_backend(both_backends, record_maker):
@@ -721,11 +728,17 @@ def test_etl_load_matches_dynamodb(request, dynamodb, postgres_dsn,
     PostgresStorage(postgres_dsn).create_schema()
     dynamodb_to_postgres.load('test', lambda: PostgresStorage(postgres_dsn),
                               segments=3, connection=dynamodb)
-    pg = PostgresQuerier(postgres_dsn)
+    pg = PostgresQuerier(postgres_dsn, 's3://datalake-test')
     request.addfinalizer(pg.close)
     dynamo = ArchiveQuerier('test', dynamodb=dynamodb)
     window = [YEAR_2010 + day // 2, YEAR_2010 + 4 * day, 'foo']
-    assert _all_ids(pg.query_by_time, window) == \
-        _all_ids(dynamo.query_by_time, window)
-    assert _all_ids(pg.query_by_work_id, ['job0', 'foo']) == \
-        _all_ids(dynamo.query_by_work_id, ['job0', 'foo'])
+    assert set(_all_ids(pg.query_by_time, window)) == \
+        set(_all_ids(dynamo.query_by_time, window))
+    assert set(_all_ids(pg.query_by_work_id, ['job0', 'foo'])) == \
+        set(_all_ids(dynamo.query_by_work_id, ['job0', 'foo']))
+
+    def records(query_function):
+        pages = get_all_pages(query_function, ['job0', 'foo'])
+        return {r['metadata']['id']: r for page in pages for r in page}
+
+    assert records(pg.query_by_work_id) == records(dynamo.query_by_work_id)

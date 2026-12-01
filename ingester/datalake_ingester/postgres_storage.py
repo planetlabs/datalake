@@ -14,6 +14,7 @@
 
 import logging
 import os
+from datetime import datetime, timedelta, timezone
 
 import simplejson as json
 from datalake.common.errors import InsufficientConfiguration
@@ -26,52 +27,50 @@ CREATE TABLE IF NOT EXISTS datalake_records (
     what text NOT NULL,
     "where" text NOT NULL,
     work_id text,
-    start bigint NOT NULL,
-    "end" bigint,
-    url text NOT NULL,
-    create_time bigint,
+    start timestamptz NOT NULL,
+    "end" timestamptz,
+    path text NOT NULL,
+    hash text NOT NULL,
+    version smallint NOT NULL,
+    create_time timestamptz,
     size bigint,
-    metadata jsonb NOT NULL,
-    range_key text COLLATE "C"
-        GENERATED ALWAYS AS ("where" || ':' || id) STORED,
-    start_day bigint GENERATED ALWAYS AS (start / 86400000) STORED,
-    span int8range GENERATED ALWAYS AS (int8range(
-        least(start, coalesce("end", start)),
-        greatest(start, coalesce("end", start)), '[]')) STORED
+    extra jsonb
 );
-CREATE INDEX IF NOT EXISTS datalake_records_span
-    ON datalake_records USING gist (what, "where", span);
-CREATE INDEX IF NOT EXISTS datalake_records_what_day
-    ON datalake_records (what, start_day, range_key);
-CREATE INDEX IF NOT EXISTS datalake_records_what_where_day
-    ON datalake_records (what, "where", start_day, range_key);
+CREATE INDEX IF NOT EXISTS datalake_records_what_start
+    ON datalake_records (what, start, id);
+CREATE INDEX IF NOT EXISTS datalake_records_what_where_start
+    ON datalake_records (what, "where", start, id);
+CREATE INDEX IF NOT EXISTS datalake_records_interval
+    ON datalake_records USING gist
+    (what, "where", tstzrange(start, coalesce("end", start), '[]'));
 CREATE INDEX IF NOT EXISTS datalake_records_work_id
-    ON datalake_records (work_id, what, range_key)
+    ON datalake_records (work_id, what, start, id)
     WHERE work_id IS NOT NULL;
 '''
 
+COLUMNS = ['id', 'what', 'where', 'work_id', 'start', 'end', 'path', 'hash',
+           'version', 'create_time', 'size', 'extra']
+
+METADATA_FIELDS = ['id', 'what', 'where', 'work_id', 'start', 'end', 'path',
+                   'hash', 'version']
+
 _UPSERT = '''
-INSERT INTO datalake_records
-    (id, what, "where", work_id, start, "end", url, create_time, size,
-     metadata)
-VALUES
-    (%(id)s, %(what)s, %(where)s, %(work_id)s, %(start)s, %(end)s, %(url)s,
-     %(create_time)s, %(size)s, %(metadata)s)
-ON CONFLICT (id) DO UPDATE SET
-    what = EXCLUDED.what,
-    "where" = EXCLUDED."where",
-    work_id = EXCLUDED.work_id,
-    start = EXCLUDED.start,
-    "end" = EXCLUDED."end",
-    url = EXCLUDED.url,
-    create_time = EXCLUDED.create_time,
-    size = EXCLUDED.size,
-    metadata = EXCLUDED.metadata
-'''
+INSERT INTO datalake_records ({columns})
+VALUES ({values})
+ON CONFLICT (id) DO UPDATE SET {updates}
+'''.format(
+    columns=', '.join('"{}"'.format(c) for c in COLUMNS),
+    values=', '.join('%({})s'.format(c) for c in COLUMNS),
+    updates=', '.join('"{0}" = EXCLUDED."{0}"'.format(c)
+                      for c in COLUMNS if c != 'id'))
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
-def _int_or_none(v):
-    return None if v is None else int(v)
+def ms_to_datetime(ms):
+    if ms is None:
+        return None
+    return _EPOCH + timedelta(milliseconds=int(ms))
 
 
 class PostgresStorage(object):
@@ -117,15 +116,24 @@ class PostgresStorage(object):
     def _params(self, record):
         from psycopg.types.json import Jsonb
         m = record['metadata']
+        if not record['url'].endswith('/{}/data'.format(m['id'])):
+            # The API rebuilds the url from the id. This file's url will
+            # come back wrong.
+            self.logger.warning('url %s does not end in /%s/data',
+                                record['url'], m['id'])
+        extra = {k: v for k, v in m.items() if k not in METADATA_FIELDS}
+        size = record.get('size')
         return {
             'id': m['id'],
             'what': m['what'],
             'where': m['where'],
             'work_id': m.get('work_id'),
-            'start': int(m['start']),
-            'end': _int_or_none(m.get('end')),
-            'url': record['url'],
-            'create_time': _int_or_none(record.get('create_time')),
-            'size': _int_or_none(record.get('size')),
-            'metadata': Jsonb(dict(m), dumps=json.dumps),
+            'start': ms_to_datetime(m['start']),
+            'end': ms_to_datetime(m.get('end')),
+            'path': m['path'],
+            'hash': m['hash'],
+            'version': int(m['version']),
+            'create_time': ms_to_datetime(record.get('create_time')),
+            'size': None if size is None else int(size),
+            'extra': Jsonb(extra, dumps=json.dumps) if extra else None,
         }

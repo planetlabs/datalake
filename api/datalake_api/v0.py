@@ -99,7 +99,8 @@ def get_archive_querier():
 def _make_archive_querier():
     storage = app.config.get('DATALAKE_QUERY_STORAGE')
     if storage == 'postgres':
-        return PostgresQuerier(app.config['DATALAKE_POSTGRES_DSN'])
+        return PostgresQuerier(app.config['DATALAKE_POSTGRES_DSN'],
+                               app.config['DATALAKE_STORAGE_URL'])
     if storage == 'dynamodb':
         table_name = app.config.get('DYNAMODB_TABLE')
         latest_table_name = app.config.get('DYNAMODB_LATEST_TABLE')
