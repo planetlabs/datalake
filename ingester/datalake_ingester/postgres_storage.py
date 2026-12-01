@@ -14,7 +14,7 @@
 
 import logging
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 import simplejson as json
 from datalake.common.errors import InsufficientConfiguration
@@ -27,12 +27,12 @@ CREATE TABLE IF NOT EXISTS datalake_records (
     what text NOT NULL,
     "where" text NOT NULL,
     work_id text,
-    start timestamptz NOT NULL,
-    "end" timestamptz,
+    start timestamp NOT NULL,
+    "end" timestamp,
     path text NOT NULL,
     hash text NOT NULL,
     version smallint NOT NULL,
-    create_time timestamptz,
+    create_time timestamp,
     size bigint,
     extra jsonb
 );
@@ -42,7 +42,7 @@ CREATE INDEX IF NOT EXISTS datalake_records_what_where_start
     ON datalake_records (what, "where", start, id);
 CREATE INDEX IF NOT EXISTS datalake_records_interval
     ON datalake_records USING gist
-    (what, "where", tstzrange(start, coalesce("end", start), '[]'));
+    (what, "where", tsrange(start, coalesce("end", start), '[]'));
 CREATE INDEX IF NOT EXISTS datalake_records_work_id
     ON datalake_records (work_id, what, start, id)
     WHERE work_id IS NOT NULL;
@@ -64,7 +64,7 @@ ON CONFLICT (id) DO UPDATE SET {updates}
     updates=', '.join('"{0}" = EXCLUDED."{0}"'.format(c)
                       for c in COLUMNS if c != 'id'))
 
-_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_EPOCH = datetime(1970, 1, 1)
 
 
 def ms_to_datetime(ms):

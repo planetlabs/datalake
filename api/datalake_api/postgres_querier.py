@@ -12,20 +12,21 @@
 # License for the specific language governing permissions and limitations under
 # the License.
 
-from datetime import datetime, timedelta, timezone
+import time
+from datetime import datetime, timedelta
 
 from .querier import Cursor, InvalidCursor, QueryResults, MAX_RESULTS, \
     DEFAULT_LOOKBACK_DAYS, LATEST_MAX_LOOKFORWARD_HOURS
 
 
-_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_EPOCH = datetime(1970, 1, 1)
 _MS = timedelta(milliseconds=1)
 
 _COLUMNS = '''id, what, "where", work_id, start, "end", path, hash, version,
 create_time, size, extra'''
 
 _INTERVAL = \
-    '''tstzrange(start, coalesce("end", start), '[]') && %(interval)s'''
+    '''tsrange(start, coalesce("end", start), '[]') && %(interval)s'''
 
 # Files that start before the window come only from the interval index, so
 # the second branch can read the window in order from the btree index.
@@ -107,7 +108,7 @@ class PostgresQuerier(object):
         return self._results(self._fetch(sql, params))
 
     def query_latest(self, what, where, lookback_days=DEFAULT_LOOKBACK_DAYS):
-        now = datetime.now(timezone.utc)
+        now = _EPOCH + timedelta(seconds=time.time())
         today = now.replace(hour=0, minute=0, second=0, microsecond=0)
         params = dict(
             what=what, where=where,
@@ -121,7 +122,7 @@ class PostgresQuerier(object):
 
     def _after(self, cursor):
         if cursor is None:
-            return dict(after_start=datetime.min.replace(tzinfo=timezone.utc),
+            return dict(after_start=datetime.min,
                         after_id='')
         after = cursor.get('after')
         if not isinstance(after, list) or len(after) != 2:
