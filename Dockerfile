@@ -22,7 +22,7 @@ RUN pip install \
     'pytz>=2015.4' \
     'raven>=5.0.0' \
     'requests>=2.5' \
-    'sentry-sdk[flask]>=0.19.5' \
+    'sentry-sdk[flask]>=0.19.5,<3' \
     'simplejson>=3.3.1' \
     'six>=1.10.0' \
     # test requirements
