@@ -57,10 +57,13 @@ setup(name='datalake_api',
           'Flask>=0.10.1',
           'flask-swagger==0.2.8',
           'boto3==1.1.3',
-          'sentry-sdk[flask]>=0.19.5',
+          'sentry-sdk[flask]>=0.19.5,<3',
           'blinker>=1.4',
       ],
       extras_require={
+          'postgres': [
+              'psycopg[binary,pool]>=3.2,<4',
+          ],
           'test': [
               'pytest==2.7.2',
               'flake8==2.5.0',

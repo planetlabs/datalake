@@ -15,13 +15,14 @@ RUN pip install \
     'Flask>=0.10.1' \
     'flask-swagger>=0.2.14' \
     'memoized_property>=1.0.1' \
+    'psycopg[binary,pool]>=3.2,<4' \
     'inotify_simple>=1.3.5' \
     'python-dateutil>=2.4.2' \
     'python-dotenv>=0.1.3' \
     'pytz>=2015.4' \
     'raven>=5.0.0' \
     'requests>=2.5' \
-    'sentry-sdk[flask]>=0.19.5' \
+    'sentry-sdk[flask]>=0.19.5,<3' \
     'simplejson>=3.3.1' \
     'six>=1.10.0' \
     # test requirements

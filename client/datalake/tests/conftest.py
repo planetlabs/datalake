@@ -164,3 +164,24 @@ def s3_file_from_metadata(s3_file_maker):
         s3_file_maker(url.netloc, url.path.lstrip('/'), '', metadata)
 
     return maker
+
+
+@pytest.fixture
+def postgres_dsn():
+    '''DSN for a fresh, empty schema in the test postgres server'''
+    base = os.environ.get('DATALAKE_TEST_POSTGRES_DSN')
+    if base is None:
+        pytest.skip('DATALAKE_TEST_POSTGRES_DSN is not set')
+    import psycopg
+    from psycopg.conninfo import make_conninfo
+    schema = 'test_' + os.urandom(8).hex()
+    with psycopg.connect(base) as conn:
+        # Extensions are per database. Install btree_gist once, in public,
+        # so that dropping a test schema does not drop it for other tests.
+        conn.execute('SELECT pg_advisory_xact_lock(4711)')
+        conn.execute('CREATE EXTENSION IF NOT EXISTS btree_gist '
+                     'SCHEMA public')
+        conn.execute('CREATE SCHEMA ' + schema)
+    yield make_conninfo(base, options='-c search_path={},public'.format(schema))
+    with psycopg.connect(base, autocommit=True) as conn:
+        conn.execute('DROP SCHEMA ' + schema + ' CASCADE')

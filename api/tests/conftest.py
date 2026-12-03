@@ -182,8 +182,60 @@ def _populate_table(table, records):
             batch.put_item(Item=r)
 
 
+@pytest.fixture(params=['dynamodb', 'postgres'])
+def backend(request):
+    return request.param
+
+
 @pytest.fixture
-def table_maker(request, dynamodb):
+def postgres_storage(backend, request, monkeypatch):
+    '''point the API at a fresh postgres schema; None for dynamodb'''
+    from datalake_api import settings
+    from datalake_api.v0 import reset_archive_querier
+    if backend != 'postgres':
+        return None
+    from datalake_ingester import PostgresStorage
+    dsn = request.getfixturevalue('postgres_dsn')
+    storage = PostgresStorage(dsn)
+    storage.create_schema()
+    for config in (settings, datalake_api.app.config):
+        target = monkeypatch.setitem if isinstance(config, dict) \
+            else monkeypatch.setattr
+        target(config, 'DATALAKE_QUERY_STORAGE', 'postgres')
+        target(config, 'DATALAKE_POSTGRES_DSN', dsn)
+    reset_archive_querier()
+    request.addfinalizer(reset_archive_querier)
+    return storage
+
+
+class _PostgresTable(object):
+
+    def __init__(self, storage):
+        self.storage = storage
+
+    def put_item(self, Item):
+        self.storage.store(Item)
+
+
+class _NoLatestTable(object):
+    '''postgres has no latest table; writes to it go nowhere'''
+
+    def put_item(self, Item):
+        pass
+
+
+@pytest.fixture
+def table_maker(request, backend, postgres_storage):
+
+    def postgres_maker(records):
+        for r in records:
+            postgres_storage.store(r)
+        return (_PostgresTable(postgres_storage), _NoLatestTable())
+
+    if backend == 'postgres':
+        return postgres_maker
+
+    dynamodb = request.getfixturevalue('dynamodb')
 
     def maker(records):
         table_name = 'test'
@@ -211,8 +263,7 @@ def record_maker(s3_file_from_metadata):
     def maker(**kwargs):
         m = generate_random_metadata()
         m.update(**kwargs)
-        key = '/'.join([str(v) for v in kwargs.values()])
-        url = 's3://datalake-test/' + key
+        url = 's3://datalake-test/' + m['id'] + '/data'
         s3_file_from_metadata(url, m)
         records = DatalakeRecord.list_from_metadata(url, m)
 
